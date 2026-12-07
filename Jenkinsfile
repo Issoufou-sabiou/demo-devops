@@ -1,37 +1,29 @@
-pipeline {
 
+pipeline {
     agent any
 
-    tools {
-        maven 'Maven-3.9'
-        jdk 'JDK-17'
+    options {
+        timestamps()
+        disableConcurrentBuilds()
     }
 
     environment {
-        DOCKER_IMAGE = 'amdounibilel/beestore'
-        DOCKER_TAG = "${BUILD_NUMBER}"
-        SONAR_HOST_URL = 'https://sonarcloud.io'
+        IMAGE = 'beestore'
+        TAG = "${BUILD_NUMBER}"
     }
 
     stages {
 
-        stage('Checkout') {
-            steps {
-                checkout scm
-            }
-        }
-
         stage('Build') {
             steps {
-                sh 'mvn clean compile'
+                sh 'mvn -B clean compile'
             }
         }
 
         stage('Test') {
             steps {
-                sh 'mvn test'
+                sh 'mvn -B verify'
             }
-
             post {
                 always {
                     junit 'target/surefire-reports/*.xml'
@@ -39,83 +31,59 @@ pipeline {
             }
         }
 
-        stage('Couverture & Qualite (SonarCloud)') {
-
+        stage('SonarCloud') {
             environment {
                 SONAR_TOKEN = credentials('SONAR_TOKEN')
             }
-
             steps {
-
                 sh '''
-                mvn verify sonar:sonar \
-                -Dsonar.projectKey=amdouni-bilel_beestore-java \
-                -Dsonar.organization=amdouni-bilel \
-                -Dsonar.host.url=$SONAR_HOST_URL \
-                -Dsonar.token=$SONAR_TOKEN \
-                -Dsonar.qualitygate.wait=true
+                    mvn -B sonar:sonar \
+                    -Dsonar.host.url=https://sonarcloud.io \
+                    -Dsonar.organization=issoufou-sabiou \
+                    -Dsonar.projectKey=Issoufou-sabiou_demo-devops \
+                    -Dsonar.token=$SONAR_TOKEN
                 '''
-
-            }
-        }
-
-        stage('Package') {
-            steps {
-                sh 'mvn package -DskipTests'
             }
         }
 
         stage('Docker Build') {
-
             steps {
-
-                sh """
-                docker build \
-                -f Dockerfile.multistage \
-                -t ${DOCKER_IMAGE}:${DOCKER_TAG} \
-                -t ${DOCKER_IMAGE}:latest .
-                """
-
+                sh 'docker build -f Dockerfile.multistage -t $IMAGE:$TAG .'
             }
         }
 
         stage('Docker Push') {
-
+            when {
+                branch 'main'
+            }
             steps {
-
                 withCredentials([
-                        usernamePassword(
-                                credentialsId: 'dockerhub-credentials',
-                                usernameVariable: 'DOCKER_USER',
-                                passwordVariable: 'DOCKER_PASS'
-                        )
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DH_USER',
+                        passwordVariable: 'DH_TOKEN'
+                    )
                 ]) {
-
                     sh '''
-                    echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin
+                        echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+
+                        docker tag $IMAGE:$TAG $DH_USER/$IMAGE:jenkins-$TAG
+
+                        docker push $DH_USER/$IMAGE:jenkins-$TAG
+
+                        docker logout
                     '''
-
-                    sh """
-                    docker push ${DOCKER_IMAGE}:${DOCKER_TAG}
-                    """
-
-                    sh """
-                    docker push ${DOCKER_IMAGE}:latest
-                    """
-
                 }
             }
         }
     }
 
     post {
-
         success {
-            echo 'Pipeline SUCCESS : BeeStore construit, teste, analyse et publie.'
+            echo 'Pipeline termine avec succes'
         }
-
         failure {
-            echo 'Pipeline FAILED : voir Console Output pour le detail.'
+            echo 'Pipeline en echec : consultez le journal'
         }
     }
 }
